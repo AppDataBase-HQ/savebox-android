@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -25,13 +25,13 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-                   with:
-             packages: platform-tools
-   
-
+        with:
+          packages: platform-tools
 
       - name: Install Android SDK components
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
       - name: Download and install Gradle
         run: |
@@ -40,7 +40,7 @@ jobs:
 
       - name: Unpack Android project
         run: |
-          mkdir android-project
+          mkdir -p android-project
           unzip -q SaveBoxAndroidProject.zip -d android-project
 
       - name: Build debug APK
@@ -52,3 +52,10 @@ jobs:
           name: SaveBox-debug-apk
           path: android-project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish public APK to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0
+          name: SaveBox v1.0
+          files: android-project/app/build/outputs/apk/debug/app-debug.apk
