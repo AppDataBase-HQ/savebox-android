@@ -1,2 +1,2 @@
 # savebox-android
-SaveBox — Android-приложение для планирования накоплений. 
+tracker for any goal. Offline & ad-free.
