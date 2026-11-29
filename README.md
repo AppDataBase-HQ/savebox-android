@@ -4,8 +4,6 @@
 
 > **English:** SaveBox is a clean, offline-first Android envelope savings tracker for budget planning, goal tracking, and saving reminders. Ad-free.
 
-> **Italiano:** SaveBox è un'app Android offline per pianificare il budget, risparmiare per qualsiasi obiettivo con il metodo delle buste e ricevere promemoria per mettere da parte denaro. Senza pubblicità né abbonamenti.
-
 ---
 
 ### 📥 Скачать приложение (Android APK)
@@ -34,4 +32,4 @@
 
 ---
 
-**Разработчик:** © 2026 Istratii • **AppDataBase-HQ**
+© 2026 Constantin Istratii. SaveBox. Все права защищены.
