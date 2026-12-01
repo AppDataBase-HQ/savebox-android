@@ -1,4 +1,4 @@
-name: Build SaveBox APK
+name: Build and Test SaveBox APK
 
 on:
   push:
@@ -13,6 +13,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,7 +43,7 @@ jobs:
       - name: Unpack Android project
         run: |
           mkdir -p android-project
-          unzip -q SaveBoxAndroidProject.zip -d android-project
+          unzip -q -o SaveBoxAndroidProject.zip -d android-project
 
       - name: Build debug APK
         run: /tmp/gradle-8.10.2/bin/gradle --no-daemon -Pkotlin.jvm.target.validation.mode=warning -p android-project assembleDebug
@@ -59,3 +61,55 @@ jobs:
           tag_name: v1.0
           name: SaveBox v1.0
           files: android-project/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Detect APK package name
+        run: |
+          AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 | head -n 1)
+          PKG=$("$AAPT2" dump badging android-project/app/build/outputs/apk/debug/app-debug.apk | sed -n "s/.*package: name='\([^']*\)'.*/\1/p")
+          echo "Detected package: $PKG"
+          test -n "$PKG" || { echo "ERROR: Could not detect package name"; exit 1; }
+          echo "APP_PACKAGE=$PKG" >> "$GITHUB_ENV"
+
+      - name: Enable KVM for Android Emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Cloud Emulator & Monkey Stress Test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            mkdir -p test-results
+            adb install -r android-project/app/build/outputs/apk/debug/app-debug.apk
+            adb logcat -c
+            adb shell monkey -p "$APP_PACKAGE" -c android.intent.category.LAUNCHER 1
+            sleep 6
+            adb exec-out screencap -p > test-results/01_launch.png
+            adb shell monkey -p "$APP_PACKAGE" --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1 || true
+            sleep 3
+            adb exec-out screencap -p > test-results/02_after_stress_test.png
+            adb logcat -d > test-results/logcat.txt
+
+      - name: Check Logs for App Crashes
+        run: |
+          if grep -A 5 "FATAL EXCEPTION" test-results/logcat.txt | grep -q "$APP_PACKAGE"; then
+            echo "CRASH DETECTED IN SAVEBOX!"
+            grep -A 25 "FATAL EXCEPTION" test-results/logcat.txt
+            exit 1
+          fi
+          echo "SaveBox ($APP_PACKAGE) passed cloud emulator test without crashes!"
+
+      - name: Upload Test Screenshots & Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SaveBox-test-report
+          path: test-results/
+          retention-days: 14
