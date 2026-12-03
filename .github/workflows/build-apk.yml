@@ -7,6 +7,10 @@ on:
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
+concurrency:
+  group: savebox-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -42,11 +46,304 @@ jobs:
 
       - name: Unpack Android project
         run: |
+          rm -rf android-project
           mkdir -p android-project
           unzip -q -o SaveBoxAndroidProject.zip -d android-project
 
+      - name: Localize goal name placeholder for all languages and bump versionCode
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$GITHUB_RUN_NUMBER" << 'PYEOF'
+          import os, re, glob, sys, textwrap
+
+          run_number = int(sys.argv[1])
+          src_main = "android-project/app/src/main"
+
+          # 1. Bump versionCode safely so Android updates smoothly over older builds
+          for gradle_path in ("android-project/app/build.gradle", "android-project/app/build.gradle.kts"):
+              if os.path.exists(gradle_path):
+                  with open(gradle_path, "r", encoding="utf-8") as f:
+                      gtxt = f.read()
+                  updated, count = re.subn(
+                      r"(versionCode\s*[= ]\s*)\d+",
+                      lambda m: f"{m.group(1)}{run_number}",
+                      gtxt,
+                      count=1
+                  )
+                  if count == 1:
+                      with open(gradle_path, "w", encoding="utf-8") as f:
+                          f.write(updated)
+                      print(f"Updated versionCode={run_number} in {gradle_path}")
+                  break
+
+          # 2. Localize hardcoded Russian placeholder "Например: Игровой ПК"
+          ru_placeholder_re = re.compile(r'Например\s*[:\-]?\s*Игровой\s*ПК', re.IGNORECASE)
+          patched_files = []
+
+          # Safe JS injected only into HTML assets (never alters .js syntax)
+          i18n_sync_script = textwrap.dedent(r'''
+          <script id="savebox-i18n-placeholder-fix">
+          (function () {
+            var PLACEHOLDERS = {
+              en: "e.g., Gaming PC",
+              ru: "Например: Игровой ПК",
+              ro: "Ex.: PC de gaming",
+              it: "Es.: PC da gaming",
+              uk: "Наприклад: Ігровий ПК",
+              de: "z. B. Gaming-PC",
+              fr: "Ex. : PC gaming",
+              es: "Ej.: PC gaming",
+              pt: "Ex.: PC gamer",
+              pl: "Np.: Komputer do gier",
+              tr: "Örn.: Oyun bilgisayarı"
+            };
+            var RU_DEFAULT_RE = /например\s*[:\-]?\s*игровой\s*пк/i;
+
+            // Strict ISO-2 / locale match (never confuses 3-letter currencies like RUB, RON, PLN, TRY, UAH)
+            function normalizeLangCode(val) {
+              if (!val) return "";
+              var raw = String(val).trim().toLowerCase();
+              var m = raw.match(/^([a-z]{2})(?:[-_][a-z]{2})?$/);
+              if (!m) return "";
+              var c = m[1];
+              if (c === "mo") c = "ro";
+              if (c === "ua") c = "uk";
+              return PLACEHOLDERS[c] ? c : "";
+            }
+
+            function detectActiveLang() {
+              // 1. Check actual visible labels/headings on screen (most reliable across all UI frameworks)
+              var labelsText = "";
+              var nodes = document.querySelectorAll("h1, h2, h3, label, .modal-title, button");
+              for (var k = 0; k < nodes.length; k++) {
+                labelsText += " " + (nodes[k].textContent || "");
+              }
+              if (/create savings box|goal\s*\/\s*item name|target amount|envelopes count|deposit frequency/i.test(labelsText)) return "en";
+              if (/создать копилк|название цели|целевая сумма|количество конвертов|частота пополнения/i.test(labelsText)) return "ru";
+              if (/creeaz|pușculiț|pusculit|obiectiv|sumă țintă|suma tinta|număr plicuri|plicuri/i.test(labelsText)) return "ro";
+              if (/crea salvadanaio|nome obiettivo|importo obiettivo|numero buste|buste/i.test(labelsText)) return "it";
+              if (/створити скарбнич|назва цілі|цільова сума|кількість конвертів/i.test(labelsText)) return "uk";
+              if (/spardose|zielname|zielbetrag|umschläge/i.test(labelsText)) return "de";
+              if (/alcancía|hucha|nombre del objetivo|cantidad objetivo|sobres/i.test(labelsText)) return "es";
+              if (/tirelire|nom de l'objectif|montant cible|enveloppes/i.test(labelsText)) return "fr";
+
+              // 2. Check strict language <select> (only 2-letter language codes, excludes currencies)
+              var selects = document.querySelectorAll("select");
+              for (var i = 0; i < selects.length; i++) {
+                var sel = selects[i];
+                var opts = sel.options || [];
+                var matchedLangOpts = 0;
+                for (var j = 0; j < opts.length; j++) {
+                  if (normalizeLangCode(opts[j].value)) matchedLangOpts++;
+                }
+                if (matchedLangOpts >= 2 && matchedLangOpts === opts.length) {
+                  var chosen = normalizeLangCode(sel.value);
+                  if (chosen) return chosen;
+                }
+              }
+
+              // 3. Check active language button/chip
+              var activeBtn = document.querySelector("[data-lang].active, [data-language].active, [data-lang][aria-pressed='true']");
+              if (activeBtn) {
+                var btnLang = normalizeLangCode(activeBtn.getAttribute("data-lang") || activeBtn.getAttribute("data-language"));
+                if (btnLang) return btnLang;
+              }
+
+              // 4. Check <html lang="...">
+              var htmlLang = normalizeLangCode(document.documentElement && document.documentElement.lang);
+              if (htmlLang) return htmlLang;
+
+              // 5. Check localStorage language keys
+              try {
+                for (var idx = 0; idx < localStorage.length; idx++) {
+                  var key = localStorage.key(idx);
+                  if (key && /lang/i.test(key)) {
+                    var stored = normalizeLangCode(localStorage.getItem(key));
+                    if (stored) return stored;
+                  }
+                }
+              } catch (e) {}
+
+              return normalizeLangCode(navigator.language) || "en";
+            }
+
+            function syncGoalPlaceholders() {
+              var lang = detectActiveLang();
+              var expected = PLACEHOLDERS[lang] || PLACEHOLDERS.en;
+              var inputs = document.querySelectorAll("input, textarea");
+              for (var i = 0; i < inputs.length; i++) {
+                var el = inputs[i];
+                var ph = el.getAttribute("placeholder") || "";
+                if (el.getAttribute("data-savebox-goal-placeholder") === "1" || RU_DEFAULT_RE.test(ph)) {
+                  el.setAttribute("data-savebox-goal-placeholder", "1");
+                  if (el.placeholder !== expected) {
+                    el.placeholder = expected;
+                  }
+                }
+              }
+            }
+
+            var rafId = null;
+            function scheduleSync() {
+              if (rafId) return;
+              rafId = requestAnimationFrame(function () {
+                rafId = null;
+                syncGoalPlaceholders();
+              });
+            }
+
+            if (document.readyState === "loading") {
+              document.addEventListener("DOMContentLoaded", syncGoalPlaceholders);
+            } else {
+              syncGoalPlaceholders();
+            }
+            document.addEventListener("change", function () { setTimeout(syncGoalPlaceholders, 0); }, true);
+            document.addEventListener("click", function () { setTimeout(syncGoalPlaceholders, 0); }, true);
+
+            if (typeof MutationObserver !== "undefined" && document.documentElement) {
+              new MutationObserver(scheduleSync).observe(document.documentElement, {
+                childList: true,
+                subtree: true,
+                characterData: true,
+                attributes: true,
+                attributeFilter: ["class", "lang", "placeholder"]
+              });
+            }
+          })();
+          </script>
+          ''').strip()
+
+          # Patch HTML assets and inject the language-sync script (never break JS syntax)
+          asset_files = sorted(glob.glob(os.path.join(src_main, "assets", "**", "*"), recursive=True))
+          all_html_assets = [f for f in asset_files if os.path.isfile(f) and f.lower().endswith((".html", ".htm"))]
+          found_in_assets = False
+
+          for fpath in asset_files:
+              if not os.path.isfile(fpath) or not fpath.lower().endswith((".html", ".htm", ".js")):
+                  continue
+              with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                  txt = f.read()
+              if not ru_placeholder_re.search(txt):
+                  continue
+
+              found_in_assets = True
+              print(f"Found hardcoded Russian placeholder in asset: {fpath}")
+              if fpath.lower().endswith((".html", ".htm")):
+                  updated, n = re.subn(
+                      r'placeholder\s*=\s*(["\'])Например\s*[:\-]?\s*Игровой\s*ПК\1',
+                      'placeholder="e.g., Gaming PC" data-savebox-goal-placeholder="1"',
+                      txt,
+                      flags=re.IGNORECASE
+                  )
+                  if n > 0:
+                      with open(fpath, "w", encoding="utf-8") as f:
+                          f.write(updated)
+                      patched_files.append(fpath)
+
+          if found_in_assets or all_html_assets:
+              for hf in all_html_assets:
+                  with open(hf, "r", encoding="utf-8") as f:
+                      htxt = f.read()
+                  if 'id="savebox-i18n-placeholder-fix"' not in htxt:
+                      if "</body>" in htxt:
+                          htxt = htxt.replace("</body>", i18n_sync_script + "\n</body>", 1)
+                      else:
+                          htxt = htxt + "\n" + i18n_sync_script + "\n"
+                      with open(hf, "w", encoding="utf-8") as f:
+                          f.write(htxt)
+                      patched_files.append(hf)
+                      print(f"Injected multilingual placeholder sync script into {hf}")
+
+          # Fallback scan for native Kotlin / XML sources (if UI is native)
+          native_files = sorted(
+              glob.glob(os.path.join(src_main, "**", "*.kt"), recursive=True)
+              + glob.glob(os.path.join(src_main, "**", "*.xml"), recursive=True)
+          )
+          xml_patched = False
+          for fpath in native_files:
+              if not os.path.isfile(fpath):
+                  continue
+              with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                  txt = f.read()
+              if not ru_placeholder_re.search(txt):
+                  continue
+              print(f"Found hardcoded Russian placeholder in native file: {fpath}")
+              if fpath.endswith(".xml") and "android:hint=" in txt:
+                  updated, n = re.subn(
+                      r'android:hint="Например\s*[:\-]?\s*Игровой\s*ПК"',
+                      'android:hint="@string/savebox_goal_name_hint"',
+                      txt,
+                      flags=re.IGNORECASE
+                  )
+                  if n > 0:
+                      with open(fpath, "w", encoding="utf-8") as f:
+                          f.write(updated)
+                      patched_files.append(fpath)
+                      xml_patched = True
+              elif fpath.endswith(".kt"):
+                  localized_expr = (
+                      'when (java.util.Locale.getDefault().language.lowercase()) { '
+                      '"ru" -> "Например: Игровой ПК"; '
+                      '"ro", "mo" -> "Ex.: PC de gaming"; '
+                      '"it" -> "Es.: PC da gaming"; '
+                      '"uk" -> "Наприклад: Ігровий ПК"; '
+                      '"de" -> "z. B. Gaming-PC"; '
+                      '"fr" -> "Ex. : PC gaming"; '
+                      '"es" -> "Ej.: PC gaming"; '
+                      'else -> "e.g., Gaming PC" }'
+                  )
+                  updated, n = re.subn(
+                      r'"Например\s*[:\-]?\s*Игровой\s*ПК"',
+                      localized_expr,
+                      txt,
+                      flags=re.IGNORECASE
+                  )
+                  if n > 0:
+                      with open(fpath, "w", encoding="utf-8") as f:
+                          f.write(updated)
+                      patched_files.append(fpath)
+
+          if xml_patched:
+              res_dir = os.path.join(src_main, "res")
+              xml_translations = {
+                  "values": "e.g., Gaming PC",
+                  "values-ru": "Например: Игровой ПК",
+                  "values-ro": "Ex.: PC de gaming",
+                  "values-it": "Es.: PC da gaming",
+                  "values-uk": "Наприклад: Ігровий ПК",
+                  "values-de": "z. B. Gaming-PC",
+                  "values-fr": "Ex. : PC gaming",
+                  "values-es": "Ej.: PC gaming",
+              }
+              for folder, val in xml_translations.items():
+                  d = os.path.join(res_dir, folder)
+                  os.makedirs(d, exist_ok=True)
+                  with open(os.path.join(d, "savebox_goal_hint.xml"), "w", encoding="utf-8") as f:
+                      f.write(
+                          '<?xml version="1.0" encoding="utf-8"?>\n'
+                          '<resources>\n'
+                          f'    <string name="savebox_goal_name_hint">{val}</string>\n'
+                          '</resources>\n'
+                      )
+
+          if not patched_files:
+              raise RuntimeError('No HTML assets or hardcoded placeholder "Например: Игровой ПК" found in SaveBoxAndroidProject.zip')
+
+          print("Successfully applied multilingual goal placeholder fix to:", sorted(set(patched_files)))
+          PYEOF
+
       - name: Build debug APK
         run: /tmp/gradle-8.10.2/bin/gradle --no-daemon -Pkotlin.jvm.target.validation.mode=warning -p android-project assembleDebug
+
+      - name: Detect APK package name
+        run: |
+          set -euo pipefail
+          AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 | sort -V | tail -n 1)
+          PKG=$("$AAPT2" dump badging android-project/app/build/outputs/apk/debug/app-debug.apk | sed -n "s/.*package: name='\([^']*\)'.*/\1/p")
+          echo "Detected package: $PKG"
+          test -n "$PKG" || { echo "ERROR: Could not detect package name"; exit 1; }
+          echo "APP_PACKAGE=$PKG" >> "$GITHUB_ENV"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -54,21 +351,6 @@ jobs:
           name: SaveBox-debug-apk
           path: android-project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-
-      - name: Publish public APK to Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0
-          name: SaveBox v1.0
-          files: android-project/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Detect APK package name
-        run: |
-          AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 | head -n 1)
-          PKG=$("$AAPT2" dump badging android-project/app/build/outputs/apk/debug/app-debug.apk | sed -n "s/.*package: name='\([^']*\)'.*/\1/p")
-          echo "Detected package: $PKG"
-          test -n "$PKG" || { echo "ERROR: Could not detect package name"; exit 1; }
-          echo "APP_PACKAGE=$PKG" >> "$GITHUB_ENV"
 
       - name: Enable KVM for Android Emulator
         run: |
@@ -91,6 +373,13 @@ jobs:
             adb logcat -c
             adb shell monkey -p "$APP_PACKAGE" -c android.intent.category.LAUNCHER 1
             sleep 6
+            APP_PID=$(adb shell pidof "$APP_PACKAGE" | tr -d '\r' || true)
+            echo "SaveBox PID after launch: ${APP_PID:-NONE}"
+            if [ -z "$APP_PID" ]; then
+              echo "ERROR: SaveBox failed to start"
+              adb logcat -d > test-results/logcat.txt
+              exit 1
+            fi
             adb exec-out screencap -p > test-results/01_launch.png
             adb shell monkey -p "$APP_PACKAGE" --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1 || true
             sleep 3
@@ -98,10 +387,12 @@ jobs:
             adb logcat -d > test-results/logcat.txt
 
       - name: Check Logs for App Crashes
+        if: always()
         run: |
-          if grep -A 5 "FATAL EXCEPTION" test-results/logcat.txt | grep -q "$APP_PACKAGE"; then
+          test -f test-results/logcat.txt || { echo "ERROR: logcat.txt missing"; exit 1; }
+          if grep -q "FATAL EXCEPTION" test-results/logcat.txt && grep -q "$APP_PACKAGE" test-results/logcat.txt; then
             echo "CRASH DETECTED IN SAVEBOX!"
-            grep -A 25 "FATAL EXCEPTION" test-results/logcat.txt
+            grep -B 5 -A 25 "FATAL EXCEPTION" test-results/logcat.txt
             exit 1
           fi
           echo "SaveBox ($APP_PACKAGE) passed cloud emulator test without crashes!"
@@ -113,3 +404,10 @@ jobs:
           name: SaveBox-test-report
           path: test-results/
           retention-days: 14
+
+      - name: Publish public APK to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0
+          name: SaveBox v1.0
+          files: android-project/app/build/outputs/apk/debug/app-debug.apk
