@@ -8,7 +8,7 @@
 
 ### 📥 Скачать приложение (Android APK)
 
-👉 **[Скачать последнюю версию SaveBox (APK)](https://github.com/AppDataBase-HQ/savebox-android/releases/latest/download/app-debug.apk)**
+👉 **[Скачать последнюю версию SaveBox (APK)](https://github.com/AppDataBase-HQ/savebox-android/releases/download/v1.0/app-debug.apk)**
 
 *(Также все версии доступны в разделе [Releases](https://github.com/AppDataBase-HQ/savebox-android/releases))*
 
