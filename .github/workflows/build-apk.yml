@@ -358,6 +358,34 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Prepare emulator test script
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat << 'EOF' > run_emulator_test.sh
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          mkdir -p test-results
+          adb install -r android-project/app/build/outputs/apk/debug/app-debug.apk
+          adb logcat -c
+          adb shell monkey -p "$APP_PACKAGE" -c android.intent.category.LAUNCHER 1
+          sleep 6
+          APP_PID=$(adb shell pidof "$APP_PACKAGE" | tr -d '\r' || true)
+          echo "SaveBox PID after launch: ${APP_PID:-NONE}"
+          if [ -z "$APP_PID" ]; then
+            echo "ERROR: SaveBox failed to start"
+            adb logcat -d > test-results/logcat.txt
+            exit 1
+          fi
+          adb exec-out screencap -p > test-results/01_launch.png
+          adb shell monkey -p "$APP_PACKAGE" --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1 || true
+          sleep 3
+          adb exec-out screencap -p > test-results/02_after_stress_test.png
+          adb logcat -d > test-results/logcat.txt
+          EOF
+          chmod +x run_emulator_test.sh
+
       - name: Run Cloud Emulator & Monkey Stress Test
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -367,24 +395,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            mkdir -p test-results
-            adb install -r android-project/app/build/outputs/apk/debug/app-debug.apk
-            adb logcat -c
-            adb shell monkey -p "$APP_PACKAGE" -c android.intent.category.LAUNCHER 1
-            sleep 6
-            APP_PID=$(adb shell pidof "$APP_PACKAGE" | tr -d '\r' || true)
-            echo "SaveBox PID after launch: ${APP_PID:-NONE}"
-            if [ -z "$APP_PID" ]; then
-              echo "ERROR: SaveBox failed to start"
-              adb logcat -d > test-results/logcat.txt
-              exit 1
-            fi
-            adb exec-out screencap -p > test-results/01_launch.png
-            adb shell monkey -p "$APP_PACKAGE" --pct-syskeys 0 --pct-appswitch 0 --throttle 100 -v 150 > test-results/monkey.log 2>&1 || true
-            sleep 3
-            adb exec-out screencap -p > test-results/02_after_stress_test.png
-            adb logcat -d > test-results/logcat.txt
+          script: ./run_emulator_test.sh
 
       - name: Check Logs for App Crashes
         if: always()
