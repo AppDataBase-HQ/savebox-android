@@ -333,6 +333,207 @@ jobs:
           print("Successfully applied multilingual goal placeholder fix to:", sorted(set(patched_files)))
           PYEOF
 
+      - name: Rebrand UI and metadata to Cainari-Factory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - << 'PYEOF'
+          import glob, os, re
+
+          app_dir = "android-project/app"
+          src_main = os.path.join(app_dir, "src", "main")
+          res_dir = os.path.join(src_main, "res")
+          assets_dir = os.path.join(src_main, "assets")
+          manifest_path = os.path.join(src_main, "AndroidManifest.xml")
+
+          brand_target = "Cainari-Factory"
+          brand_re = re.compile(r'(?i)\bapp[\s-]*data[\s-]*base(?:[\s_-]*hq)?\b')
+          brand_replacements = 0
+          brand_touched_files = []
+
+          def replace_brand_safe(text):
+              hits = [0]
+
+              def _repl(m):
+                  s, e = m.start(), m.end()
+                  before = text[max(0, s - 16):s].lower()
+                  after = text[e:min(len(text), e + 16)].lower()
+                  # Keep Android package IDs, intent actions, R refs, and storage/DB keys intact
+                  if re.search(r'(?:com|org|net|io)\.$', before) or after.startswith((".savebox", ".db", "_")):
+                      return m.group(0)
+                  hits[0] += 1
+                  return brand_target
+
+              return brand_re.sub(_repl, text), hits[0]
+
+          # 1. WebView assets: HTML (text nodes + user-facing attrs), JS (string literals only), CSS/JSON/TXT/MD
+          html_attr_re = re.compile(
+              r'(\b(?:title|alt|aria-label|placeholder|href|content)\s*=\s*)(["\'])([^"\']*)\2',
+              re.IGNORECASE
+          )
+          xml_text_node_re = re.compile(r'(>)([^<>]+)(<)')
+          js_token_re = re.compile(
+              r'//[^\n]*|/\*[\s\S]*?\*/|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
+          )
+
+          if os.path.isdir(assets_dir):
+              for fpath in sorted(glob.glob(os.path.join(assets_dir, "**", "*"), recursive=True)):
+                  if not os.path.isfile(fpath):
+                      continue
+                  low = fpath.lower()
+                  if not low.endswith((".html", ".htm", ".js", ".css", ".json", ".txt", ".md")):
+                      continue
+                  with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                      orig = f.read()
+                  if not brand_re.search(orig):
+                      continue
+
+                  file_hits = [0]
+
+                  if low.endswith((".html", ".htm")):
+                      def _sub_html_attr(m):
+                          val, cnt = replace_brand_safe(m.group(3))
+                          if cnt > 0:
+                              file_hits[0] += cnt
+                              return m.group(1) + m.group(2) + val + m.group(2)
+                          return m.group(0)
+
+                      def _sub_html_text(m):
+                          val, cnt = replace_brand_safe(m.group(2))
+                          if cnt > 0:
+                              file_hits[0] += cnt
+                              return m.group(1) + val + m.group(3)
+                          return m.group(0)
+
+                      updated = html_attr_re.sub(_sub_html_attr, orig)
+                      updated = xml_text_node_re.sub(_sub_html_text, updated)
+                  elif low.endswith(".js"):
+                      def _sub_js_token(m):
+                          tok = m.group(0)
+                          if tok[0] not in ('"', "'", "`"):
+                              return tok
+                          q = tok[0]
+                          inner = tok[1:-1]
+                          new_inner, cnt = replace_brand_safe(inner)
+                          if cnt > 0:
+                              file_hits[0] += cnt
+                              return q + new_inner + q
+                          return tok
+
+                      updated = js_token_re.sub(_sub_js_token, orig)
+                  else:
+                      updated, cnt = replace_brand_safe(orig)
+                      file_hits[0] += cnt
+
+                  if file_hits[0] > 0:
+                      with open(fpath, "w", encoding="utf-8") as f:
+                          f.write(updated)
+                      brand_replacements += file_hits[0]
+                      brand_touched_files.append((fpath, file_hits[0]))
+
+          # 2. Kotlin / Java string literals only (preserves package IDs, Room DB classes & filenames)
+          kt_token_re = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"')
+          for code_ext in ("*.kt", "*.java"):
+              for fpath in sorted(glob.glob(os.path.join(src_main, "**", code_ext), recursive=True)):
+                  with open(fpath, "r", encoding="utf-8") as f:
+                      orig = f.read()
+                  if not brand_re.search(orig):
+                      continue
+
+                  file_hits = [0]
+
+                  def _sub_kt_token(m):
+                      tok = m.group(0)
+                      if not tok.startswith('"'):
+                          return tok
+                      is_triple = tok.startswith('"""')
+                      inner = tok[3:-3] if is_triple else tok[1:-1]
+                      inner_low = inner.strip().lower()
+                      if inner_low.endswith(".db") or inner_low in ("appdatabase", "app_database"):
+                          return tok
+                      if re.match(r'^(?:com|org|net|io)\.[a-z0-9_.]+$', inner_low):
+                          return tok
+                      before = orig[max(0, m.start() - 120):m.start()]
+                      if "databaseBuilder" in before or "tableName" in before:
+                          return tok
+                      new_inner, cnt = replace_brand_safe(inner)
+                      if cnt > 0:
+                          file_hits[0] += cnt
+                          return ('"""' + new_inner + '"""') if is_triple else ('"' + new_inner + '"')
+                      return tok
+
+                  updated = kt_token_re.sub(_sub_kt_token, orig)
+                  if file_hits[0] > 0:
+                      with open(fpath, "w", encoding="utf-8") as f:
+                          f.write(updated)
+                      brand_replacements += file_hits[0]
+                      brand_touched_files.append((fpath, file_hits[0]))
+
+          # 3. XML resources & AndroidManifest (text nodes and user-facing attributes only)
+          xml_ui_attr_re = re.compile(
+              r'(\bandroid:(?:text|hint|label|title|summary|contentDescription)\s*=\s*")([^"]*)(")'
+          )
+          xml_files = sorted(glob.glob(os.path.join(res_dir, "**", "*.xml"), recursive=True))
+          if os.path.exists(manifest_path):
+              xml_files.append(manifest_path)
+
+          for fpath in xml_files:
+              with open(fpath, "r", encoding="utf-8") as f:
+                  orig = f.read()
+              if not brand_re.search(orig):
+                  continue
+
+              file_hits = [0]
+
+              def _sub_xml_attr(m):
+                  val, cnt = replace_brand_safe(m.group(2))
+                  if cnt > 0:
+                      file_hits[0] += cnt
+                      return m.group(1) + val + m.group(3)
+                  return m.group(0)
+
+              def _sub_xml_node(m):
+                  val, cnt = replace_brand_safe(m.group(2))
+                  if cnt > 0:
+                      file_hits[0] += cnt
+                      return m.group(1) + val + m.group(3)
+                  return m.group(0)
+
+              updated = xml_ui_attr_re.sub(_sub_xml_attr, orig)
+              updated = xml_text_node_re.sub(_sub_xml_node, updated)
+              if file_hits[0] > 0:
+                  with open(fpath, "w", encoding="utf-8") as f:
+                      f.write(updated)
+                  brand_replacements += file_hits[0]
+                  brand_touched_files.append((fpath, file_hits[0]))
+
+          # 4. Gradle resValue / buildConfigField strings (keeps applicationId & namespace intact)
+          for gradle_name in ("build.gradle.kts", "build.gradle"):
+              gpath = os.path.join(app_dir, gradle_name)
+              if not os.path.exists(gpath):
+                  continue
+              with open(gpath, "r", encoding="utf-8") as f:
+                  orig = f.read()
+              if not brand_re.search(orig):
+                  continue
+              file_hits = 0
+              new_lines = []
+              for line in orig.splitlines(keepends=True):
+                  if ("resValue" in line or "buildConfigField" in line) and brand_re.search(line):
+                      line, cnt = replace_brand_safe(line)
+                      file_hits += cnt
+                  new_lines.append(line)
+              if file_hits > 0:
+                  with open(gpath, "w", encoding="utf-8") as f:
+                      f.write("".join(new_lines))
+                  brand_replacements += file_hits
+                  brand_touched_files.append((gpath, file_hits))
+
+          print(f"Rebrand to {brand_target}: {brand_replacements} replacement(s) across {len(brand_touched_files)} file(s)")
+          for bf, bc in brand_touched_files:
+              print(f"  - {bf}: {bc} replacement(s)")
+          PYEOF
+
       - name: Build debug APK
         run: /tmp/gradle-8.10.2/bin/gradle --no-daemon -Pkotlin.jvm.target.validation.mode=warning -p android-project assembleDebug
 
@@ -387,6 +588,7 @@ jobs:
           chmod +x run_emulator_test.sh
 
       - name: Run Cloud Emulator & Monkey Stress Test
+        id: emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -398,7 +600,7 @@ jobs:
           script: ./run_emulator_test.sh
 
       - name: Check Logs for App Crashes
-        if: always()
+        if: always() && (steps.emulator.outcome == 'success' || steps.emulator.outcome == 'failure')
         run: |
           test -f test-results/logcat.txt || { echo "ERROR: logcat.txt missing"; exit 1; }
           if grep -q "FATAL EXCEPTION" test-results/logcat.txt && grep -q "$APP_PACKAGE" test-results/logcat.txt; then
@@ -414,11 +616,12 @@ jobs:
         with:
           name: SaveBox-test-report
           path: test-results/
+          if-no-files-found: warn
           retention-days: 14
 
       - name: Publish public APK to Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0
-          name: SaveBox v1.0
+          name: SaveBox — Cainari-Factory v1.0
           files: android-project/app/build/outputs/apk/debug/app-debug.apk
