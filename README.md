@@ -1,35 +1,55 @@
-# 💰 SaveBox — Android приложение-копилка
+# 💰 SaveBox — Offline Savings Box & Goal Planner for Android
 
-**SaveBox** — удобное офлайн-приложение для планирования бюджета, накопления на любые цели по методу конвертов и регулярных напоминаний откладывать деньги. Без рекламы и подписок.
+**SaveBox** is a clean offline Android app by **Cainari-Factory**, designed for visual goal planning and step-by-step envelope savings directly on your device.
 
-> **English:** SaveBox is a clean, offline-first Android envelope savings tracker for budget planning, goal tracking, and saving reminders. Ad-free.
+No cloud accounts, no ads, no hidden subscriptions, and no data sent over the internet. All your savings boxes, amounts, and progress stay strictly local on your phone.
 
----
-
-### 📥 Скачать приложение (Android APK)
-
-👉 **[Скачать последнюю версию SaveBox (APK)](https://github.com/AppDataBase-HQ/savebox-android/releases/download/v1.0/app-debug.apk)**
-
-*(Также все версии доступны в разделе [Releases](https://github.com/AppDataBase-HQ/savebox-android/releases))*
+> **Plan. Save. Achieve.**
 
 ---
 
-### ✨ Возможности
-* **Любые цели:** готовые шаблоны (консоль, ПК, авто, отпуск, ремонт) или создание собственной цели.
-* **Умный расчёт конвертов:** автоматическое разбиение суммы на 10–200 шагов (по нарастающей или равными частями).
-* **Прогноз даты:** выбор графика пополнений (ежедневно, раз в 3 дня, раз в неделю или раз в месяц) с точной датой достижения цели.
-* **Напоминания:** экспорт графика пополнений прямо в календарь телефона (`.ics`).
-* **Удобство:** кнопка «Случайный конверт», фильтры (все / открытые / закрытые) и наглядный прогресс.
-* **Языки и валюты:** поддержка **RU / RO / EN / IT** и валют (`MDL`, `EUR`, `USD`, `RON`, `RUB`, `UAH`).
-* **Приватность:** работает полностью без интернета, все данные хранятся на вашем устройстве. Есть резервный код для переноса прогресса.
+### 📥 Download for Android (APK)
+
+👉 **[DOWNLOAD SaveBox (APK)](https://github.com/Cainari-Factory/savebox-android/releases)**
+
+✅ **Tested & Verified:** All APK files have been tested in **Google Firebase Test Lab** and verified with automated Android emulator stability checks.
 
 ---
 
-### 📲 Как установить на Android
-1. Нажмите на ссылку **«Скачать последнюю версию SaveBox (APK)»** выше.
-2. Откройте скачанный файл `app-debug.apk`.
-3. Если телефон запросит разрешение на установку из неизвестных источников — разрешите и нажмите **Установить**.
+### ✨ Key Features
+
+* **Quick Presets & Custom Goals:** instantly create a savings box from built-in templates (gaming console, PC/laptop, car, vacation, smartphone, home renovation) or set up your own goal with a custom name and icon.
+
+* **Flexible Envelope System:** customize the number of envelopes from **10 to 200** and choose a deposit frequency (daily, weekly, and more) that fits your real schedule.
+
+* **Two Distribution Modes:** pick between **Progressive** (starting small and gradually increasing) and **Equal Parts** (a fixed amount every time) with automatic average deposit calculation.
+
+* **Multi-Currency Support:** track your savings in your preferred currency (**MDL**, **USD**, **EUR**, and others).
+
+* **Multilingual Interface:** switch languages directly from the main screen (**EN**, **RU**, **RO**, **IT**) with translated headings, buttons, and input placeholders.
+
+* **100% Local Storage:** all data stays exclusively on your device with no registration and no internet connection required.
+
+* **Signature Cainari-Factory Quality:** modern dark interface with neon-cyan accents, intuitive navigation, and verified builds tested in **Google Firebase Test Lab** and Android emulator suites.
 
 ---
 
-© 2026 Constantin Istratii. SaveBox. Все права защищены.
+### 📲 How to Install SaveBox on Android
+
+1. Tap the **“DOWNLOAD SaveBox (APK)”** link above (opens the **Releases** page).
+2. In the latest release, open **Assets** and download `app-debug.apk`.
+3. Open the downloaded file on your Android device.
+4. If Android asks for permission to install apps from unknown sources, allow it in system settings.
+5. Tap **“Install”** and wait for the installation to finish.
+
+Once installed, SaveBox is ready to use!
+
+---
+
+### 🏦 SaveBox — Your Goals Under Your Control
+
+A simple envelope system, clear visual progress, flexible currencies, and total privacy — all in one app.
+
+**No internet. No ads. No subscriptions. Tested in Google Firebase Test Lab.**
+
+© 2026 Constantin Istratii • **Cainari-Factory**. All rights reserved.
